@@ -1,6 +1,4 @@
-use crate::{
-    smoothstep, CHUNK_SIZE, GRASS_TILE_WORLD_SIZE, LOAD_RADIUS, LOD_DETAIL, MAX_CHUNKS, SPACING,
-};
+use crate::{lod_level, CHUNK_SIZE, GRASS_TILE_WORLD_SIZE, LOAD_RADIUS, MAX_CHUNKS};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, Mesh, PrimitiveTopology},
@@ -111,20 +109,15 @@ pub fn load_chunk(
     x: i64,
     z: i64,
     params: &TerrainParams,
-    spacing: f32,
+    level: usize,
 ) -> (Mesh, Vec<f32>) {
     let perlin = Perlin::new(params.seed);
     let heights = sample_heights(size, x * (size - 1), z * (size - 1), params, &perlin);
-    let mut dist: usize = ((x * x + z * z) as f32).powf(0.5) as usize;
-    dist /= LOD_DETAIL as usize;
-    dist = (dist as f32).ln().max(0.0) as usize;
-    let step = 1usize << dist.min(CHUNK_SIZE as usize - 1);
     let mesh = build_mesh(
         size,
         x * (size - 1),
         z * (size - 1),
-        spacing,
-        step,
+        (1usize << level).min(CHUNK_SIZE as usize - 1),
         &heights,
         &perlin,
     );
@@ -153,7 +146,6 @@ pub fn build_mesh(
     size: i64,
     x: i64,
     z: i64,
-    spacing: f32,
     step: usize,
     heights: &Vec<f32>,
     perlin: &Perlin,
@@ -178,7 +170,7 @@ pub fn build_mesh(
             let neighbor_west = h(gi - 1, gj);
             let normal_vec = Vec3::new(
                 (neighbor_west - neighbor_east) as f32,
-                2.0 * spacing,
+                2.0,
                 (neighbor_north - neighbor_south) as f32,
             )
             .normalize();
@@ -318,8 +310,11 @@ pub fn update_chunks(
             }
             let (x, z) = (coord.x as i64, coord.y as i64);
             let params = *params;
-            let task = AsyncComputeTaskPool::get()
-                .spawn(async move { load_chunk(CHUNK_SIZE, x as i64, z as i64, &params, SPACING) });
+            let dist = center.distance_squared(IVec2::new(x as i32, z as i32));
+            let level = lod_level(dist as f32);
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                load_chunk(CHUNK_SIZE, x as i64, z as i64, &params, level as usize)
+            });
             let entity = commands
                 .spawn((
                     Chunk { x, z },
@@ -349,7 +344,6 @@ pub fn finish_chunks(
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(grass_material.0.clone()),
                 ChunkHeights(heights),
-                ChunkLod { level: 1 },
             ));
         }
     }

@@ -32,7 +32,6 @@ pub const LOAD_RADIUS: i32 = 24;
 pub const LOD_DETAIL: f32 = 64.;
 pub const MAX_CHUNKS: i32 = 2048;
 pub const GRASS_TILE_WORLD_SIZE: f32 = 8.0; // World units covered by one repeat of the grass texture
-pub const SPACING: f32 = 1.0;
 
 // Coordinate System reference:
 //  +/- X = East/West
@@ -128,6 +127,7 @@ fn startup(
 fn regenerate_chunks(
     params: Res<TerrainParams>,
     chunks: Query<(&Chunk, &Mesh3d)>,
+    camera: Single<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     // for (chunk, mesh3d) in &chunks {
@@ -137,7 +137,18 @@ fn regenerate_chunks(
     let params = &*params;
     let generated: Vec<(Mesh, Vec<f32>)> = ComputeTaskPool::get().scope(|scope| {
         for (chunk, _) in &chunks {
-            scope.spawn(async move { load_chunk(CHUNK_SIZE, chunk.x, chunk.z, params, 1.) });
+            let dist = camera
+                .translation
+                .distance(Vec3::new(chunk.x as f32, 0., chunk.z as f32));
+            scope.spawn(async move {
+                load_chunk(
+                    CHUNK_SIZE,
+                    chunk.x,
+                    chunk.z,
+                    params,
+                    lod_level(dist) as usize,
+                )
+            });
         }
         // TODO: iterates the query twice and zips the results (once to start the tasks, once to write the meshes). That only works if both passes return entities in the same order. It does today, but nothing guarantees it. Have each task return the mesh paired with what it belongs to, such as a cloned Handle<Mesh> moved into the async move block. Then there's no order to depend on.
     });
@@ -211,7 +222,7 @@ fn update_lod(
     for (entity, transform, heights, mut lod) in &mut chunks {
         let center = transform.translation + Vec3::new(chunk_len / 2., 0., chunk_len / 2.);
         let dist = camera.translation.distance(center);
-        let raw = (dist / LOD_DETAIL as f32).ln().max(0.0);
+        let raw: f32 = lod_level(dist) as f32;
         let margin = 0.2;
         let current = lod.level as f32;
         if raw > current - margin && raw < current + 1.0 + margin {
@@ -226,7 +237,7 @@ fn update_lod(
         let z = transform.translation.z as i64;
         let task: Task<Mesh> = AsyncComputeTaskPool::get().spawn(async move {
             let perlin = Perlin::new(seed);
-            return build_mesh(CHUNK_SIZE, x, z, SPACING, step, &heights, &perlin);
+            return build_mesh(CHUNK_SIZE, x, z, step, &heights, &perlin);
         });
         commands.entity(entity).insert(LodTask(task));
     }
