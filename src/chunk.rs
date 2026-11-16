@@ -1,4 +1,4 @@
-use crate::{lod_level, CHUNK_SIZE, GRASS_TILE_WORLD_SIZE, LOAD_RADIUS, MAX_CHUNKS};
+use crate::{chunk_lod, CHUNK_SIZE, GRASS_TILE_WORLD_SIZE, LOAD_RADIUS, MAX_CHUNKS};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, Mesh, PrimitiveTopology},
@@ -139,7 +139,7 @@ pub fn sample_heights(
                 height_at(perlin, params, x as f64 + i as f64, z as f64 + j as f64);
         }
     }
-    return heights;
+    heights
 }
 
 pub fn build_mesh(
@@ -147,7 +147,7 @@ pub fn build_mesh(
     x: i64,
     z: i64,
     step: usize,
-    heights: &Vec<f32>,
+    heights: &[f32],
     perlin: &Perlin,
 ) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
@@ -169,9 +169,9 @@ pub fn build_mesh(
             let neighbor_east = h(gi + 1, gj);
             let neighbor_west = h(gi - 1, gj);
             let normal_vec = Vec3::new(
-                (neighbor_west - neighbor_east) as f32,
+                neighbor_west - neighbor_east,
                 2.0,
-                (neighbor_north - neighbor_south) as f32,
+                neighbor_north - neighbor_south,
             )
             .normalize();
             normals.push(normal_vec.into());
@@ -192,7 +192,7 @@ pub fn build_mesh(
                 world_i as f64 * 0.0017 + 596.2,
                 world_j as f64 * 0.0017 + 13.9,
             ]) as f32;
-            let tint = dry.lerp(lush, t) * shade as f32;
+            let tint = dry.lerp(lush, t) * shade;
             colors.push([tint.x, tint.y, tint.z, 1.]);
         }
     }
@@ -225,7 +225,7 @@ pub fn build_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U16(indices));
-    return mesh;
+    mesh
 }
 
 pub fn height_at(perlin: &Perlin, params: &TerrainParams, x: f64, z: f64) -> f32 {
@@ -310,20 +310,16 @@ pub fn update_chunks(
             }
             let (x, z) = (coord.x as i64, coord.y as i64);
             let params = *params;
-            let dist = center.distance_squared(IVec2::new(x as i32, z as i32));
-            let level = lod_level(dist as f32);
-            let task = AsyncComputeTaskPool::get().spawn(async move {
-                load_chunk(CHUNK_SIZE, x as i64, z as i64, &params, level as usize)
-            });
+            let pos = Vec3::new(coord.x as f32 * chunk_len, 0.0, coord.y as f32 * chunk_len);
+            let level = chunk_lod(camera.translation, pos) as u32;
+            let task = AsyncComputeTaskPool::get()
+                .spawn(async move { load_chunk(CHUNK_SIZE, x, z, &params, level as usize) });
             let entity = commands
                 .spawn((
                     Chunk { x, z },
                     ChunkTask(task),
-                    Transform::from_xyz(
-                        coord.x as f32 * chunk_len,
-                        0.0,
-                        coord.y as f32 * chunk_len,
-                    ),
+                    Transform::from_translation(pos),
+                    ChunkLod { level },
                 ))
                 .id();
             chunk_map.0.insert(coord, entity);
