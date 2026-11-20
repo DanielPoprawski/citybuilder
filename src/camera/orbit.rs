@@ -1,6 +1,6 @@
 use std::f32::consts::PI;
 
-use bevy::input::{mouse::MouseMotion, ButtonInput};
+use bevy::input::{mouse::MouseMotion, mouse::MouseWheel, ButtonInput};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{math::Quat, prelude::*};
 
@@ -52,12 +52,17 @@ pub(super) fn update(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mouse_input: Res<ButtonInput<MouseButton>>,
     mut mouse_movement: MessageReader<MouseMotion>,
+    mut scroll_movement: MessageReader<MouseWheel>,
     mut query: Query<(&mut Transform, &mut OrbitCamera), With<Camera3d>>,
     time: Res<Time>,
     mut cursor_options: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let delta = time.delta_secs();
     for (mut transform, mut controller) in query.iter_mut() {
+        for ev in scroll_movement.read() {
+            controller.y -= ev.y * 2.;
+            controller.y = controller.y.clamp(1.0, 200.0);
+        }
         if keyboard_input.pressed(KeyCode::KeyF) {
             controller.speed = 600.0;
         } else {
@@ -67,14 +72,6 @@ pub(super) fn update(
         if keyboard_input.pressed(KeyCode::KeyW) {
             controller.x -= delta * controller.speed * controller.yaw.sin();
             controller.z -= delta * controller.speed * controller.yaw.cos();
-        }
-
-        if keyboard_input.pressed(KeyCode::Space) {
-            controller.y += delta * controller.speed;
-        }
-
-        if keyboard_input.pressed(KeyCode::ControlLeft) {
-            controller.y -= delta * controller.speed;
         }
 
         if keyboard_input.pressed(KeyCode::KeyA) {

@@ -13,6 +13,7 @@ use bevy::{
     dev_tools::fps_overlay::FpsOverlayPlugin,
     image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     light::CascadeShadowConfigBuilder,
+    picking::backend::ray::RayMap,
     prelude::*,
     tasks::{futures::check_ready, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
@@ -65,6 +66,7 @@ fn main() {
                 update_daylight,
                 update_lod,
                 finish_lod,
+                raycast,
             ),
         )
         .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
@@ -88,6 +90,7 @@ fn startup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut gizmo_assets: ResMut<Assets<GizmoAsset>>,
 ) {
     // One shared material for the whole terrain: the grayscale grass bitmap
     // tinted green by base_color, rather than 64 copies of the same thing.
@@ -105,11 +108,24 @@ fn startup(
         FreeCamera { ..default() },
         OrbitCamera { ..default() },
     ));
+    // Test cube
+    let mut gizmo = GizmoAsset::new();
+    gizmo
+        .rounded_cuboid(Isometry3d::IDENTITY, Vec3::ONE, Color::WHITE)
+        .edge_radius(0.25);
     commands.spawn((
-        Mesh3d(asset_server.add(Cuboid::new(1., 2., 1.).mesh().into())),
-        MeshMaterial3d(asset_server.add(StandardMaterial::default())),
-        Transform::from_xyz(100.0, 40.0, 100.0),
+        Gizmo {
+            handle: gizmo_assets.add(gizmo),
+            line_config: GizmoLineConfig::default(),
+            depth_bias: 0.0,
+        },
+        Transform::from_xyz(0.0, 1.0, 0.0),
     ));
+    // commands.spawn((
+    //     Mesh3d(asset_server.add(Cuboid::new(1., 2., 1.).mesh().into())),
+    //     MeshMaterial3d(asset_server.add(StandardMaterial::default())),
+    //     Transform::from_xyz(100.0, 40.0, 100.0),
+    // ));
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.95, 0.8), // slightly warm sunlight
@@ -251,5 +267,20 @@ pub fn finish_lod(
             *meshes.get_mut(&mesh3d.0).unwrap() = mesh;
             commands.entity(entity).remove::<LodTask>();
         }
+    }
+}
+pub fn raycast(
+    mut ray_cast: MeshRayCast,
+    ray_map: Res<RayMap>,
+    mut gizmo: Single<&mut Transform, With<Gizmo>>,
+) {
+    for (_, ray) in ray_map.iter() {
+        let Some((_, hit)) = ray_cast
+            .cast_ray(*ray, &MeshRayCastSettings::default())
+            .first()
+        else {
+            break;
+        };
+        gizmo.translation = hit.point;
     }
 }
