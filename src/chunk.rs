@@ -7,13 +7,14 @@ use bevy::{
 };
 use core::f32;
 use noise::{NoiseFn, Perlin};
+use serde::{Deserialize, Serialize};
 
 use bevy::prelude::*;
 use bevy_inspector_egui::inspector_options::std_options::NumberDisplay;
 use bevy_inspector_egui::prelude::*;
 use rand::random;
 
-#[derive(Resource, Reflect, InspectorOptions, Clone, Copy)]
+#[derive(Resource, Reflect, InspectorOptions, Clone, Copy, Serialize, Deserialize)]
 #[reflect(Resource, InspectorOptions)]
 pub struct TerrainParams {
     #[inspector(min = 500.0, max = 5000.0, display = NumberDisplay::Slider, speed = 50_f32)]
@@ -29,7 +30,7 @@ pub struct TerrainParams {
     pub mountains: Biome,
 }
 
-#[derive(Reflect, InspectorOptions, Clone, Copy)]
+#[derive(Serialize, Deserialize, Reflect, InspectorOptions, Clone, Copy)]
 #[reflect(InspectorOptions)]
 pub struct Biome {
     #[inspector(min = 1, max = 12, display = NumberDisplay::Slider)]
@@ -44,7 +45,7 @@ pub struct Biome {
     pub frequency: f64,
     pub noise_shape: NoiseShape,
 }
-#[derive(Clone, Copy, Reflect, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Reflect, PartialEq)]
 pub enum NoiseShape {
     Standard,
     Ridged,
@@ -152,7 +153,7 @@ pub fn build_mesh(
 ) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut indices: Vec<u16> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let h = |i: usize, j: usize| -> f32 { heights[i * (size as usize + 2) + j] };
@@ -206,13 +207,13 @@ pub fn build_mesh(
             let bottom_left = top_left + row_width;
             let bottom_right = bottom_left + 1;
 
-            indices.push(top_left as u16);
-            indices.push(top_right as u16);
-            indices.push(bottom_left as u16);
+            indices.push(top_left as u32);
+            indices.push(top_right as u32);
+            indices.push(bottom_left as u32);
 
-            indices.push(top_right as u16);
-            indices.push(bottom_right as u16);
-            indices.push(bottom_left as u16);
+            indices.push(top_right as u32);
+            indices.push(bottom_right as u32);
+            indices.push(bottom_left as u32);
         }
     }
     let mut mesh = Mesh::new(
@@ -224,7 +225,7 @@ pub fn build_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U16(indices));
+    mesh.insert_indices(Indices::U32(indices));
     mesh
 }
 

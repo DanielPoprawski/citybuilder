@@ -1,0 +1,27 @@
+(
+    name: "test",
+    terrain: (
+        continentality: 2500.0,
+        seed: 2752459979,
+        edge0: 0.52,
+        edge1: 0.78,
+        crease: 0.0001,
+        weight_gain: 2.0,
+        plains: (
+            octaves: 6,
+            amplitude: 18.0,
+            gain: 0.42,
+            lacunarity: 2.0,
+            frequency: 0.0012,
+            noise_shape: Standard,
+        ),
+        mountains: (
+            octaves: 8,
+            amplitude: 160.0,
+            gain: 0.42,
+            lacunarity: 2.1,
+            frequency: 0.0008,
+            noise_shape: Ridged,
+        ),
+    ),
+)

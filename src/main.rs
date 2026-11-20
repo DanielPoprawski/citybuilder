@@ -3,6 +3,7 @@
 mod camera;
 mod chunk;
 mod utils;
+mod world;
 use crate::chunk::{
     build_mesh, finish_chunks, load_chunk, update_chunks, ChunkHeights, ChunkLod, ChunkMap,
     GrassMaterial, LodTask, TerrainParams,
@@ -21,6 +22,7 @@ use camera::{FreeCamera, OrbitCamera};
 use chunk::Chunk;
 use noise::Perlin;
 use std::f32::consts::PI;
+use world::watch_key;
 
 const DAY_LENGTH: f32 = 300.0; // 24 hour period represented in seconds
 const LATITUDE: f32 = 39.74 * PI / 180.; // Latitude used to calculate length of day
@@ -57,6 +59,7 @@ fn main() {
         .add_systems(
             Update,
             (
+                watch_key,
                 update_chunks,
                 finish_chunks,
                 update_daylight,
@@ -68,7 +71,7 @@ fn main() {
         .add_plugins(bevy::diagnostic::SystemInformationDiagnosticsPlugin)
         .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
         .add_plugins(camera::CameraPlugin)
-        .init_resource::<TerrainParams>()
+        .insert_resource(world::load_world())
         .add_plugins(EguiPlugin::default())
         .add_plugins(ResourceInspectorPlugin::<TerrainParams>::default())
         .add_plugins(FpsOverlayPlugin::default())
@@ -138,7 +141,7 @@ fn regenerate_chunks(
 ) {
     let params = &*params;
     let generated: Vec<(Mesh, Vec<f32>)> = ComputeTaskPool::get().scope(|scope| {
-        for (chunk, _, trans, chunklod, heights) in &chunks {
+        for (chunk, _, trans, _, _) in &chunks {
             let lod = chunk_lod(camera.translation, trans.translation);
             scope.spawn(
                 async move { load_chunk(CHUNK_SIZE, chunk.x, chunk.z, params, lod as usize) },
