@@ -5,7 +5,6 @@ use bevy::{
     platform::collections::HashMap,
     tasks::{futures::check_ready, AsyncComputeTaskPool, Task},
 };
-use core::f32;
 use noise::{NoiseFn, Perlin};
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +12,9 @@ use bevy::prelude::*;
 use bevy_inspector_egui::inspector_options::std_options::NumberDisplay;
 use bevy_inspector_egui::prelude::*;
 use rand::random;
+
+const GRID: usize = CHUNK_SIZE as usize;
+const TILE_SIZE: usize = GRID - 1;
 
 #[derive(Resource, Reflect, InspectorOptions, Clone, Copy, Serialize, Deserialize)]
 #[reflect(Resource, InspectorOptions)]
@@ -105,23 +107,11 @@ impl Default for TerrainParams {
     }
 }
 
-pub fn load_chunk(
-    size: i64,
-    x: i64,
-    z: i64,
-    params: &TerrainParams,
-    level: usize,
-) -> (Mesh, Vec<f32>) {
+pub fn load_chunk(size: i64, x: i64, z: i64, params: &TerrainParams) -> (Mesh, Vec<f32>) {
     let perlin = Perlin::new(params.seed);
     let heights = sample_heights(size, x * (size - 1), z * (size - 1), params, &perlin);
-    let mesh = build_mesh(
-        size,
-        x * (size - 1),
-        z * (size - 1),
-        (1usize << level).min(CHUNK_SIZE as usize - 1),
-        &heights,
-        &perlin,
-    );
+
+    let mesh = build_mesh(size, x * (size - 1), z * (size - 1), &heights, &perlin);
     (mesh, heights)
 }
 
@@ -143,24 +133,50 @@ pub fn sample_heights(
     heights
 }
 
-pub fn build_mesh(
-    size: i64,
-    x: i64,
-    z: i64,
-    step: usize,
-    heights: &[f32],
-    perlin: &Perlin,
-) -> Mesh {
+pub fn build_mesh(size: i64, x: i64, z: i64, heights: &[f32], perlin: &Perlin) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
+
     let h = |i: usize, j: usize| -> f32 { heights[i * (size as usize + 2) + j] };
-    for i in (0..size).step_by(step) {
-        for j in (0..size).step_by(step) {
-            let world_i = x + i; // Offset for perlin noise, absolute coordinates
-            let world_j = z + j;
+
+    // Index loop: RTIN
+
+    let errors = get_errors(&heights);
+
+    process_triangle(
+        0,
+        0,
+        TILE_SIZE,
+        TILE_SIZE,
+        TILE_SIZE,
+        0,
+        &errors,
+        &mut indices,
+        5.,
+    );
+    process_triangle(
+        TILE_SIZE,
+        TILE_SIZE,
+        0,
+        0,
+        0,
+        TILE_SIZE,
+        &errors,
+        &mut indices,
+        5.,
+    );
+
+    let mut remap = vec![u32::MAX; GRID * GRID];
+    for idx in indices.iter_mut() {
+        let g = *idx as usize;
+        if remap[g] == u32::MAX {
+            remap[g] = positions.len() as u32;
+            let (i, j) = (g / GRID, g % GRID);
+            let world_i = x + i as i64; // Offset from local to global coordinates
+            let world_j = z + j as i64;
 
             let gi = i as usize + 1;
             let gj = j as usize + 1;
@@ -196,37 +212,133 @@ pub fn build_mesh(
             let tint = dry.lerp(lush, t) * shade;
             colors.push([tint.x, tint.y, tint.z, 1.]);
         }
-    }
-
-    let row_width: i64 = (size - 1) / step as i64 + 1;
-
-    for i in 0..row_width - 1 {
-        for j in 0..row_width - 1 {
-            let top_left = i * row_width + j;
-            let top_right = top_left + 1;
-            let bottom_left = top_left + row_width;
-            let bottom_right = bottom_left + 1;
-
-            indices.push(top_left as u32);
-            indices.push(top_right as u32);
-            indices.push(bottom_left as u32);
-
-            indices.push(top_right as u32);
-            indices.push(bottom_right as u32);
-            indices.push(bottom_left as u32);
-        }
+        *idx = remap[g];
     }
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     );
-
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     mesh
+}
+
+pub fn get_errors(heights: &[f32]) -> Vec<f32> {
+    let mut errors: Vec<f32> = vec![0.0; GRID * GRID];
+
+    const NUM_SMALLEST_TRIANGLES: usize = TILE_SIZE * TILE_SIZE;
+    const NUM_TRIANGLES: usize = NUM_SMALLEST_TRIANGLES * 2 - 2;
+    const LAST_LEVEL_INDEX: usize = NUM_TRIANGLES - NUM_SMALLEST_TRIANGLES;
+
+    let w = GRID + 2;
+    let h = |x: usize, y: usize| heights[(y + 1) * w + (x + 1)];
+    let e = |x: usize, y: usize| y * GRID + x;
+
+    for i in (0..NUM_TRIANGLES).rev() {
+        let mut id = i + 2;
+        let mut ax = 0;
+        let mut ay = 0;
+        let mut bx = 0;
+        let mut by = 0;
+        let mut cx = 0;
+        let mut cy = 0;
+
+        if id % 2 == 1 {
+            cx = TILE_SIZE;
+            bx = TILE_SIZE;
+            by = TILE_SIZE;
+        } else {
+            ax = TILE_SIZE;
+            ay = TILE_SIZE;
+            cy = TILE_SIZE;
+        }
+        while {
+            id >>= 1;
+            id > 1
+        } {
+            let mx: usize = (ax + bx) >> 1;
+            let my: usize = (ay + by) >> 1;
+
+            if id % 2 == 1 {
+                bx = ax;
+                by = ay;
+                ax = cx;
+                ay = cy;
+            } else {
+                ax = bx;
+                ay = by;
+                bx = cx;
+                by = cy;
+            }
+            cx = mx;
+            cy = my;
+        }
+        let mx = (ax + bx) >> 1;
+        let my = (ay + by) >> 1;
+
+        let interpolated_height = (h(ax, ay) + h(bx, by)) / 2.;
+        let middle_index = my * GRID + mx;
+        let on_border = mx == 0 || my == 0 || mx == TILE_SIZE || my == TILE_SIZE;
+        let middle_error = if on_border {
+            f32::INFINITY
+        } else {
+            (interpolated_height - h(mx, my)).abs()
+        };
+
+        if i >= LAST_LEVEL_INDEX {
+            errors[middle_index] = middle_error;
+        } else {
+            // let left_child_error = errors[((ay + cy) >> 1) * GRID + ((ax + cx) >> 1)];
+            let left_child_error = errors[e(ax + cx >> 1, ay + cy >> 1)];
+            // let right_child_error = errors[((by + cy) >> 1) * GRID + ((bx + cx) >> 1)];
+            let right_child_error = errors[e(bx + cx >> 1, by + cy >> 1)];
+            errors[middle_index] = errors[middle_index]
+                .max(middle_error)
+                .max(left_child_error)
+                .max(right_child_error);
+        }
+    }
+    errors
+}
+
+// pub fn rtin_pass_1(heights: &Vec<f32>, row_size: usize) -> Vec<f32> {
+//     let row_width = heights.len() / row_size - 1;
+//     for i in 0..row_width {
+//         for j in 0..row_width {}
+//     }
+//
+//     return Vec::new();
+// }
+// pub fn midpoint(ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
+//     ((ax + bx) / 2., (ay + by) / 2.)
+// }
+//
+pub fn process_triangle(
+    ax: usize,
+    ay: usize,
+    bx: usize,
+    by: usize,
+    cx: usize,
+    cy: usize,
+    errors: &[f32],
+    indices: &mut Vec<u32>,
+    max_error: f32,
+) {
+    let mx = (ax + bx) >> 1;
+    let my = (ay + by) >> 1;
+    let can_split = ax.abs_diff(cx) + ay.abs_diff(cy) > 1;
+
+    if can_split && errors[my * GRID + mx] > max_error {
+        process_triangle(cx, cy, ax, ay, mx, my, errors, indices, max_error);
+        process_triangle(bx, by, cx, cy, mx, my, errors, indices, max_error);
+    } else {
+        indices.push((ay * GRID + ax) as u32);
+        indices.push((cy * GRID + cx) as u32);
+        indices.push((by * GRID + bx) as u32);
+    }
 }
 
 pub fn height_at(perlin: &Perlin, params: &TerrainParams, x: f64, z: f64) -> f32 {
@@ -314,7 +426,7 @@ pub fn update_chunks(
             let pos = Vec3::new(coord.x as f32 * chunk_len, 0.0, coord.y as f32 * chunk_len);
             let level = chunk_lod(camera.translation, pos) as u32;
             let task = AsyncComputeTaskPool::get()
-                .spawn(async move { load_chunk(CHUNK_SIZE, x, z, &params, level as usize) });
+                .spawn(async move { load_chunk(CHUNK_SIZE, x, z, &params) });
             let entity = commands
                 .spawn((
                     Chunk { x, z },

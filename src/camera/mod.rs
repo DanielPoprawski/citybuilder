@@ -23,4 +23,4 @@ impl Plugin for CameraPlugin {
     }
 }
 
-fn toggle_camera_mode() {}
+fn toggle_camera_mode() {} // TODO: Add a toggle
